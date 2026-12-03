@@ -1,0 +1,88 @@
+name: Build Selaras Fullscreen APK
+
+on:
+  push:
+    branches: [ "main", "master" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-apk:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Kode Proyek
+        uses: actions/checkout@v4
+
+      - name: Ekstrak selaras-src.zip
+        run: unzip -o selaras-src.zip
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Java 21 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install Capacitor & Buat Proyek Native Android
+        run: |
+          npm install
+          npx cap add android
+          npx cap sync android
+
+      - name: Konfigurasi Fullscreen, Izin Mikrofon & Ikon Ungu Selaras
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 scripts/configure-android.py
+
+      - name: Build Release APK (Android Gradle)
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon
+
+      - name: Tandatangani (Sign) Selaras-Fullscreen.apk
+        run: |
+          keytool -genkeypair -v \
+            -keystore selaras.keystore \
+            -alias selaras \
+            -keyalg RSA \
+            -keysize 2048 \
+            -validity 10000 \
+            -storepass selaras123 \
+            -keypass selaras123 \
+            -dname "CN=Selaras, OU=StudioPenala, O=Nusantara, L=Jakarta, S=DKI, C=ID"
+
+          BUILD_TOOLS=$(ls -d "$ANDROID_HOME/build-tools/"* | sort -V | tail -n 1)
+          UNSIGNED_APK=$(find android/app/build/outputs/apk/release -name "*.apk" | head -n 1)
+
+          "$BUILD_TOOLS/zipalign" -v -p 4 "$UNSIGNED_APK" Selaras-aligned.apk
+          "$BUILD_TOOLS/apksigner" sign \
+            --ks selaras.keystore \
+            --ks-key-alias selaras \
+            --ks-pass pass:selaras123 \
+            --key-pass pass:selaras123 \
+            --out Selaras-Fullscreen.apk \
+            Selaras-aligned.apk
+          "$BUILD_TOOLS/apksigner" verify -v Selaras-Fullscreen.apk
+
+      - name: Simpan APK ke Artifacts GitHub
+        uses: actions/upload-artifact@v4
+        with:
+          name: Selaras-Fullscreen-APK
+          path: Selaras-Fullscreen.apk
+
+      - name: Terbitkan APK Siap Unduh di Halaman Releases
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-fullscreen
+          name: "Selaras Fullscreen Native Android APK"
+          body: "File APK murni mandiri (Native Android WebView Fullscreen) tanpa bar URL dan tanpa membuka browser."
+          files: Selaras-Fullscreen.apk
