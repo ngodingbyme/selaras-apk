@@ -1,0 +1,76 @@
+name: Build Selaras iOS Unsigned IPA
+
+on:
+  push:
+    branches: [ "main", "master" ]
+    paths:
+      - "selaras-src.zip"
+      - ".github/workflows/build-ios.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout Kode Proyek
+        uses: actions/checkout@v4
+
+      - name: Ekstrak selaras-src.zip
+        run: unzip -o selaras-src.zip
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Capacitor iOS & Siapkan Proyek Xcode
+        run: |
+          python3 -c 'import json, pathlib; p=pathlib.Path("capacitor.config.json"); c=json.loads(p.read_text()); c["ios"]={"contentInset":"never","allowsLinkPreview":False}; p.write_text(json.dumps(c,indent=2))'
+          npm install
+          npm install @capacitor/ios@^7.0.0
+          npx cap add ios
+          npx cap sync ios
+
+      - name: Konfigurasi Izin Mikrofon, Fullscreen & Ikon Ungu Selaras (iOS)
+        run: |
+          python3 -m venv .venv
+          .venv/bin/pip install --quiet pillow
+          .venv/bin/python -c 'import plistlib, pathlib; from PIL import Image; p=pathlib.Path("ios/App/App/Info.plist"); d=plistlib.loads(p.read_bytes()); d.update({"CFBundleDisplayName":"Selaras","NSMicrophoneUsageDescription":"Selaras memerlukan akses mikrofon untuk merekam dan menganalisis frekuensi alat musik tradisional secara langsung.","UIStatusBarHidden":True,"UIViewControllerBasedStatusBarAppearance":False,"UIRequiresFullScreen":True,"ITSAppUsesNonExemptEncryption":False}); p.write_bytes(plistlib.dumps(d)); s=Image.open("www/icon-512.png").convert("RGBA"); b=Image.new("RGB",s.size,(20,13,31)); b.paste(s,mask=s.split()[3]); i1024=b.resize((1024,1024),Image.Resampling.LANCZOS); [i1024.resize(Image.open(f).size,Image.Resampling.LANCZOS).save(f,"PNG") for f in pathlib.Path("ios/App/App/Assets.xcassets/AppIcon.appiconset").glob("*.png")]'
+
+      - name: Compile Unsigned iOS Archive (Xcode)
+        working-directory: ios/App
+        run: |
+          if [ -d "App.xcworkspace" ]; then
+            xcodebuild -workspace App.xcworkspace -scheme App -configuration Release -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/App.xcarchive" archive CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+          else
+            xcodebuild -project App.xcodeproj -scheme App -configuration Release -destination "generic/platform=iOS" -archivePath "$RUNNER_TEMP/App.xcarchive" archive CODE_SIGN_IDENTITY="" CODE_SIGNING_REQUIRED=NO CODE_SIGNING_ALLOWED=NO
+          fi
+
+      - name: Kemas Selaras-Unsigned.ipa
+        run: |
+          APP_BUNDLE=$(find "$RUNNER_TEMP/App.xcarchive/Products/Applications" -maxdepth 1 -name "*.app" | head -n 1)
+          test -d "$APP_BUNDLE"
+          rm -rf Payload Selaras-Unsigned.ipa
+          mkdir -p Payload
+          cp -R "$APP_BUNDLE" Payload/
+          zip -r -y Selaras-Unsigned.ipa Payload
+          ls -lh Selaras-Unsigned.ipa
+
+      - name: Simpan IPA ke Artifacts GitHub
+        uses: actions/upload-artifact@v4
+        with:
+          name: Selaras-iOS-Unsigned-IPA
+          path: Selaras-Unsigned.ipa
+
+      - name: Terbitkan IPA di Halaman Releases GitHub
+        continue-on-error: true
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.0-ios-unsigned
+          name: "Selaras iOS Native IPA (Unsigned / Sideload)"
+          body: "File IPA Native iOS (WebView Fullscreen tanpa bar URL). Pasang ke iPhone via Sideloadly / AltStore (gratis) atau tanda tangani ulang dengan Apple Developer."
+          files: Selaras-Unsigned.ipa
